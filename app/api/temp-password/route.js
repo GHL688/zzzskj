@@ -1,14 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getDb, initTables, getEnv } from '@/lib/db';
+import { getDb, initTables } from '@/lib/db';
+import { hashTempPassword, migrateLegacyTempPasswords, verifyAdmin } from '@/lib/auth';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
-
-function verifyAuth(request) {
-  const authCookie = request.cookies.get('auth')?.value;
-  const { ADMIN_PASSWORD } = getEnv();
-  return authCookie === ADMIN_PASSWORD;
-}
 
 async function cleanExpired(db) {
   const now = Date.now();
@@ -18,19 +13,29 @@ async function cleanExpired(db) {
   });
 }
 
+// 安全随机生成 6 位数字密码
+function generatePassword() {
+  const buffer = new Uint32Array(1);
+  crypto.getRandomValues(buffer);
+  return String(100000 + (buffer[0] % 900000));
+}
+
 export async function POST(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
+  await migrateLegacyTempPasswords();
 
   const { durationSeconds } = await request.json();
   const db = getDb();
-  
-  // 防止极小概率的密码冲突
+
+  // 库中只存哈希，明文仅在本次响应里返回一次
   let password;
+  let hashed;
   let isUnique = false;
   for (let i = 0; i < 5; i++) {
-    password = Math.floor(100000 + Math.random() * 900000).toString();
-    const check = await db.execute({ sql: `SELECT password FROM temp_passwords WHERE password = ?`, args: [password] });
+    password = generatePassword();
+    hashed = await hashTempPassword(password);
+    const check = await db.execute({ sql: `SELECT password FROM temp_passwords WHERE password = ?`, args: [hashed] });
     if (check.rows.length === 0) { isUnique = true; break; }
   }
   if (!isUnique) {
@@ -42,7 +47,7 @@ export async function POST(request) {
 
   await db.execute({
     sql: `INSERT INTO temp_passwords (password, createdAt, expireAt, durationSeconds, revoked) VALUES (?, ?, ?, ?, 0)`,
-    args: [password, createdAt, expireAt, durationSeconds]
+    args: [hashed, createdAt, expireAt, durationSeconds]
   });
 
   await cleanExpired(db);
@@ -50,8 +55,9 @@ export async function POST(request) {
 }
 
 export async function GET(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
+  await migrateLegacyTempPasswords();
 
   const db = getDb();
   const now = Date.now();
@@ -63,22 +69,24 @@ export async function GET(request) {
     else if (row.expireAt === null) status = 'forever';
     else if (now < row.expireAt) status = 'active';
     else status = 'expired';
-    return { password: row.password, createdAt: row.createdAt, expireAt: row.expireAt, durationSeconds: row.durationSeconds, status };
+    // 明文不可恢复，列表只给吊销用的 id
+    return { id: row.password, createdAt: row.createdAt, expireAt: row.expireAt, durationSeconds: row.durationSeconds, status };
   });
 
   return NextResponse.json(list);
 }
 
 export async function DELETE(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
+  await migrateLegacyTempPasswords();
 
   const { searchParams } = new URL(request.url);
-  const password = searchParams.get('password');
-  if (!password) return NextResponse.json({ error: '参数缺失' }, { status: 400 });
+  const id = searchParams.get('id') || searchParams.get('password');
+  if (!id) return NextResponse.json({ error: '参数缺失' }, { status: 400 });
 
   const db = getDb();
-  await db.execute({ sql: `UPDATE temp_passwords SET revoked = 1 WHERE password = ?`, args: [password] });
+  await db.execute({ sql: `UPDATE temp_passwords SET revoked = 1 WHERE password = ?`, args: [id] });
 
   return NextResponse.json({ success: true });
 }

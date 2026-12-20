@@ -1,17 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getDb, initTables, getEnv } from '@/lib/db';
+import { getDb, initTables } from '@/lib/db';
+import { verifyAdmin } from '@/lib/auth';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-function verifyAuth(request) {
-  const authCookie = request.cookies.get('auth')?.value;
-  const { ADMIN_PASSWORD } = getEnv();
-  return authCookie === ADMIN_PASSWORD;
-}
-
 export async function POST(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
 
   const linkData = await request.json();
@@ -42,7 +37,7 @@ export async function POST(request) {
 }
 
 export async function PUT(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
 
   const { id, title, url, desc, sort } = await request.json();
@@ -62,7 +57,7 @@ export async function PUT(request) {
 }
 
 export async function DELETE(request) {
-  if (!verifyAuth(request)) return NextResponse.json({ error: '未授权' }, { status: 401 });
+  if (!(await verifyAdmin(request))) return NextResponse.json({ error: '未授权' }, { status: 401 });
   await initTables();
 
   const { searchParams } = new URL(request.url);

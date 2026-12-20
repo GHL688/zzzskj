@@ -34,6 +34,7 @@ export default function HomePage() {
   const [showTempModal, setShowTempModal] = useState(false);
   const [selectedDuration, setSelectedDuration] = useState(3600);
   const [tempHistory, setTempHistory] = useState([]);
+  const [lastGeneratedTemp, setLastGeneratedTemp] = useState('');
 
   const durationOptions = [
     { label: '5分钟', value: 5 * 60 }, { label: '10分钟', value: 10 * 60 }, { label: '15分钟', value: 15 * 60 },
@@ -167,15 +168,15 @@ export default function HomePage() {
   const generateTempPassword = async () => {
     try {
       const res = await fetch('/api/temp-password', { method: 'POST', body: JSON.stringify({ durationSeconds: selectedDuration }) });
-      if (res.ok) { showToast('临时密码生成成功'); loadTempHistory(); } 
+      if (res.ok) { const data = await res.json(); setLastGeneratedTemp(data.password); showToast('临时密码生成成功'); loadTempHistory(); }
       else { showToast('生成失败', 'error'); }
     } catch { showToast('生成失败', 'error'); }
   };
 
-  const revokeTempPassword = async (password) => {
+  const revokeTempPassword = async (id) => {
     if (!confirm('确认吊销该临时密码？吊销后立即失效')) return;
     try {
-      const res = await fetch(`/api/temp-password?password=${password}`, { method: 'DELETE' });
+      const res = await fetch(`/api/temp-password?id=${id}`, { method: 'DELETE' });
       if (res.ok) { showToast('密码已吊销'); loadTempHistory(); } 
       else { showToast('吊销失败', 'error'); }
     } catch { showToast('吊销失败', 'error'); }
@@ -482,18 +483,25 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {lastGeneratedTemp && (
+                <div style={{display:'flex', gap:'8px', alignItems:'center', marginBottom:'12px'}}>
+                  <span style={{fontSize:'12px', color:'#64748b'}}>新密码（仅显示一次）</span>
+                  <span className="temp-pwd">{lastGeneratedTemp}</span>
+                  <button className="btn btn-default btn-sm" onClick={() => copyPassword(lastGeneratedTemp)}>复制</button>
+                </div>
+              )}
+
               <div className="temp-history-list scroll-hide">
-                <div style={{fontSize:'12px', color:'#64748b', marginBottom:'8px'}}>生成记录</div>
+                <div style={{fontSize:'12px', color:'#64748b', marginBottom:'8px'}}>生成记录（密码已加密存储，不再明文显示）</div>
                 {tempHistory.map(item => (
-                  <div key={item.password + item.createdAt} className="temp-history-item">
+                  <div key={item.id + item.createdAt} className="temp-history-item">
                     <div>
-                      <span className="temp-pwd">{item.password}</span>
+                      <span className="temp-pwd">••••••</span>
                       <span style={{marginLeft:'8px', color:'#64748b'}}>{formatTime(item.createdAt)}</span>
                     </div>
                     <div style={{display:'flex', gap:'6px', alignItems:'center'}}>
                       <span className={`temp-status ${item.status}`}>{statusTextMap[item.status]}</span>
-                      {item.status === 'active' && <button className="btn btn-danger btn-sm" onClick={() => revokeTempPassword(item.password)}>吊销</button>}
-                      <button className="btn btn-default btn-sm" onClick={() => copyPassword(item.password)}>复制</button>
+                      {(item.status === 'active' || item.status === 'forever') && <button className="btn btn-danger btn-sm" onClick={() => revokeTempPassword(item.id)}>吊销</button>}
                     </div>
                   </div>
                 ))}
