@@ -1,5 +1,42 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
+import { toast } from 'sonner';
+import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+
+// 后台列表拖拽排序（dnd-kit）：手柄拖动，避免误触编辑/开关
+function SortableAdminItem({ id, children }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 2 : undefined };
+  return (
+    <div ref={setNodeRef} style={style} className={`admin-list-item${isDragging ? ' dragging' : ''}`}>
+      <button type="button" className="drag-handle" title="拖动排序" aria-label="拖动排序" {...attributes} {...listeners}>⠿</button>
+      {children}
+    </div>
+  );
+}
+
+function SortableAdminList({ items, onReorder, children }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  const handleDragEnd = ({ active, over }) => {
+    if (!over || active.id === over.id) return;
+    const oldIndex = items.findIndex(i => i.id === active.id);
+    const newIndex = items.findIndex(i => i.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    onReorder(arrayMove(items, oldIndex, newIndex));
+  };
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      <SortableContext items={items.map(i => i.id)} strategy={verticalListSortingStrategy}>
+        <div className="admin-list">{children}</div>
+      </SortableContext>
+    </DndContext>
+  );
+}
 
 export default function HomePage() {
   const [categories, setCategories] = useState([]);
@@ -7,7 +44,6 @@ export default function HomePage() {
   const [activePrimary, setActivePrimary] = useState('');
   const [activeSecondary, setActiveSecondary] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [toast, setToast] = useState({ show: false, text: '', type: 'success' });
   const [isAdmin, setIsAdmin] = useState(false);
   const [expireAt, setExpireAt] = useState(null);
   const [isForever, setIsForever] = useState(false);
@@ -149,9 +185,51 @@ export default function HomePage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // 消息提示统一走 sonner（Toaster 在 layout 挂载）
   const showToast = (text, type = 'success') => {
-    setToast({ show: true, text, type });
-    setTimeout(() => setToast({ show: false, text: '', type: 'success' }), 2000);
+    if (type === 'error') toast.error(text);
+    else toast.success(text);
+  };
+
+  // 拖拽排序落库：子集内 sort 重排为 1..n，复用现有 PUT 接口（不改鉴权/安全逻辑）
+  const reorderWithin = (all, reordered) => {
+    const queue = [...reordered];
+    const ids = new Set(reordered.map(i => i.id));
+    return all.map(item => ids.has(item.id) ? queue.shift() : item);
+  };
+
+  const reorderCategories = async (reordered) => {
+    const withSort = reordered.map((cat, i) => ({ ...cat, sort: i + 1 }));
+    setCategories(prev => reorderWithin(prev, withSort));
+    try {
+      const results = await Promise.all(withSort.map(cat => fetch('/api/categories', {
+        method: 'PUT',
+        body: JSON.stringify({ id: cat.id, name: cat.name, sort: cat.sort, visible: cat.visible !== false }),
+      })));
+      if (results.some(r => !r.ok)) throw new Error('reorder failed');
+      showToast('排序已保存');
+      await loadData();
+    } catch {
+      showToast('排序保存失败，已恢复', 'error');
+      await loadData();
+    }
+  };
+
+  const reorderLinks = async (reordered) => {
+    const withSort = reordered.map((link, i) => ({ ...link, sort: i + 1 }));
+    setLinks(prev => reorderWithin(prev, withSort));
+    try {
+      const results = await Promise.all(withSort.map(link => fetch('/api/links', {
+        method: 'PUT',
+        body: JSON.stringify({ id: link.id, title: link.title, url: link.url, desc: link.desc || '', sort: link.sort }),
+      })));
+      if (results.some(r => !r.ok)) throw new Error('reorder failed');
+      showToast('排序已保存');
+      await loadData();
+    } catch {
+      showToast('排序保存失败，已恢复', 'error');
+      await loadData();
+    }
   };
 
   const toggleCategoryVisible = async (cat) => {
@@ -352,18 +430,18 @@ export default function HomePage() {
                 <>
                   <div className="admin-section-header"><span style={{fontSize:'13px', fontWeight:500}}>所有一级分类</span><button className="btn btn-primary btn-sm" onClick={() => openAddModal('addPrimary')}>+ 添加</button></div>
                   <div className="admin-list-wrap scroll-hide">
-                    <div className="admin-list">
+                    <SortableAdminList items={allPrimaryCategories} onReorder={reorderCategories}>
                       {allPrimaryCategories.map(cat => (
-                        <div key={cat.id} className="admin-list-item">
+                        <SortableAdminItem key={cat.id} id={cat.id}>
                           <span className="name">{cat.name}</span>
                           <div className="actions">
                             <div className={`switch ${cat.visible !== false ? 'active' : ''}`} onClick={() => toggleCategoryVisible(cat)}><div className="switch-dot"></div></div>
                             <button className="btn btn-default btn-sm" onClick={() => openEditModal('editPrimary', cat)}>编辑</button>
                           </div>
-                        </div>
+                        </SortableAdminItem>
                       ))}
                       {allPrimaryCategories.length === 0 && <div className="empty-state"><div className="empty-state-icon">📁</div><div className="empty-state-title">暂无一级分类</div></div>}
-                    </div>
+                    </SortableAdminList>
                   </div>
                 </>
               )}
@@ -387,18 +465,18 @@ export default function HomePage() {
                   </div>
                   <div className="admin-section-header"><span style={{fontSize:'13px', fontWeight:500}}>二级分类列表</span><button className="btn btn-primary btn-sm" onClick={() => openAddModal('addSecondary')}>+ 添加</button></div>
                   <div className="admin-list-wrap scroll-hide">
-                    <div className="admin-list">
+                    <SortableAdminList items={adminSecondaryCats} onReorder={reorderCategories}>
                       {adminSecondaryCats.map(cat => (
-                        <div key={cat.id} className="admin-list-item">
+                        <SortableAdminItem key={cat.id} id={cat.id}>
                           <span className="name">{cat.name}</span>
                           <div className="actions">
                             <div className={`switch ${cat.visible !== false ? 'active' : ''}`} onClick={() => toggleCategoryVisible(cat)}><div className="switch-dot"></div></div>
                             <button className="btn btn-default btn-sm" onClick={() => openEditModal('editSecondary', cat)}>编辑</button>
                           </div>
-                        </div>
+                        </SortableAdminItem>
                       ))}
                       {adminSecondaryCats.length === 0 && <div className="empty-state"><div className="empty-state-icon">📂</div><div className="empty-state-title">暂无二级分类</div></div>}
-                    </div>
+                    </SortableAdminList>
                   </div>
                 </>
               )}
@@ -438,15 +516,15 @@ export default function HomePage() {
                   </div>
                   <div className="admin-section-header"><span style={{fontSize:'13px', fontWeight:500}}>网站列表</span><button className="btn btn-primary btn-sm" onClick={() => openAddModal('addLink')}>+ 添加</button></div>
                   <div className="admin-list-wrap scroll-hide">
-                    <div className="admin-list">
+                    <SortableAdminList items={adminLinks} onReorder={reorderLinks}>
                       {adminLinks.map(link => (
-                        <div key={link.id} className="admin-list-item">
+                        <SortableAdminItem key={link.id} id={link.id}>
                           <span className="name">{link.title}</span>
                           <div className="actions"><button className="btn btn-default btn-sm" onClick={() => openEditModal('editLink', link)}>编辑</button></div>
-                        </div>
+                        </SortableAdminItem>
                       ))}
                       {adminLinks.length === 0 && <div className="empty-state"><div className="empty-state-icon">🔗</div><div className="empty-state-title">暂无网站内容</div></div>}
-                    </div>
+                    </SortableAdminList>
                   </div>
                 </>
               )}
@@ -539,7 +617,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {toast.show && <div className="toast-container"><div className={`toast ${toast.type}`}>{toast.text}</div></div>}
     </div>
   );
 }

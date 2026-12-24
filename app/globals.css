@@ -502,7 +502,33 @@ body {
 .admin-list-item .name {
   font-size: 13px;
   font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.admin-list-item.dragging {
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  background: #fff;
+}
+
+.drag-handle {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  padding: 6px 4px;
+  margin-right: 2px;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 4px;
+}
+
+.drag-handle:active { cursor: grabbing; color: #64748b; }
 
 .admin-list-item .actions {
   display: flex;
@@ -579,35 +605,6 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes toastIn {
-  from { opacity: 0; transform: translateY(-12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* Toast 提示优化 */
-.toast-container {
-  position: fixed;
-  top: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 999;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.toast {
-  padding: 10px 18px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #fff;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
-  animation: toastIn 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.toast.success { background: #10b981; }
-.toast.error { background: #ef4444; }
 
 /* 临时密码模态框样式 */
 .temp-modal-body {
